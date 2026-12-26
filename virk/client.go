@@ -105,10 +105,13 @@ type Industry struct {
 	Text string `json:"text,omitempty"`
 }
 
+// Owner is one role held by one deltager in one period. A deltager with several roles, or
+// whose ownership share changed, appears once per role and period.
 type Owner struct {
 	Name         string `json:"name"`
 	Role         string `json:"role,omitempty"`
 	OwnershipPct string `json:"ownershipPct,omitempty"`
+	RolePeriod
 }
 
 func (c *Client) Lookup(cvr string) (*Company, error) {
@@ -269,7 +272,7 @@ func parseCompany(cvr string, raw []byte) (*Company, error) {
 		company.Employees = meta.NyesteAarsbeskaeftigelse.IntervalKodeAntalAnsatte
 	}
 	company.Email, company.Phone, company.Website = classifyContacts(meta.NyesteKontaktoplysninger)
-	company.Owners = buildOwners(src.DeltagerRelation)
+	company.Owners = buildOwners(src.DeltagerRelation, today())
 	return company, nil
 }
 
@@ -341,18 +344,19 @@ func classifyContacts(contacts []string) (email, phone, website string) {
 	return
 }
 
-func buildOwners(relations []deltagerRelation) []Owner {
+func buildOwners(relations []deltagerRelation, today string) []Owner {
 	var owners []Owner
 	for _, rel := range relations {
 		name := latestName(rel.Deltager.Navne)
 		for _, org := range rel.Organisationer {
-			funktion, ejerandel := orgAttrs(org.MedlemsData)
-			role := ownerRole(org.Hovedtype, funktion)
-			owners = append(owners, Owner{
-				Name:         name,
-				Role:         role,
-				OwnershipPct: formatOwnership(ejerandel),
-			})
+			for _, rp := range rolePeriods(org.MedlemsData, today) {
+				owners = append(owners, Owner{
+					Name:         name,
+					Role:         ownerRole(org.Hovedtype, rp.funktion),
+					OwnershipPct: formatOwnership(rp.ejerandel),
+					RolePeriod:   rp.RolePeriod,
+				})
+			}
 		}
 	}
 	return owners
@@ -368,24 +372,6 @@ func latestName(navne []periodedString) string {
 		return navne[len(navne)-1].Navn
 	}
 	return ""
-}
-
-func orgAttrs(md []medlemsData) (funktion, ejerandel string) {
-	for _, m := range md {
-		for _, a := range m.Attributter {
-			if len(a.Vaerdier) == 0 {
-				continue
-			}
-			v := a.Vaerdier[len(a.Vaerdier)-1].Vaerdi
-			switch a.Type {
-			case "FUNKTION":
-				funktion = v
-			case "EJERANDEL_PROCENT":
-				ejerandel = v
-			}
-		}
-	}
-	return
 }
 
 // ownerRole maps VIRK's hovedtype + funktion codes to a human-readable role.

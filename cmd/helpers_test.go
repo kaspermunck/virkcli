@@ -68,11 +68,11 @@ func TestAddressLine2(t *testing.T) {
 }
 
 func TestDkkCell(t *testing.T) {
-	if got := dkkCell(nil); got != "—" {
-		t.Errorf("dkkCell(nil) = %q", got)
+	if got := amountCell(nil); got != "—" {
+		t.Errorf("amountCell(nil) = %q", got)
 	}
 	v := int64(1234)
-	if got := dkkCell(&v); got != "1.234" {
-		t.Errorf("dkkCell(1234) = %q", got)
+	if got := amountCell(&v); got != "1.234" {
+		t.Errorf("amountCell(1234) = %q", got)
 	}
 }

@@ -9,15 +9,15 @@ import (
 // EjerHit is one company in which the queried CVR appears as a deltager
 // (owner, stifter, board member, auditor, ...). A single relation may
 // produce multiple hits when the deltager holds several distinct roles
-// (e.g. Stifter + Reel ejer) in the same target company.
+// (e.g. Stifter + Reel ejer) in the same target company, or when a role or
+// ownership share changed over time.
 type EjerHit struct {
 	CVR          string `json:"cvr"`
 	Name         string `json:"name"`
 	Status       string `json:"status,omitempty"`
 	Role         string `json:"role"`
 	OwnershipPct string `json:"ownershipPct,omitempty"`
-	EndedAt      string `json:"endedAt,omitempty"`
-	Active       bool   `json:"active"`
+	RolePeriod
 }
 
 // EjerOpts controls a reverse-ownership query.
@@ -101,6 +101,7 @@ func parseEjerHits(raw []byte, opts EjerOpts) ([]EjerHit, error) {
 		return nil, fmt.Errorf("failed to parse ejer response: %w", err)
 	}
 
+	today := today()
 	var out []EjerHit
 	for _, h := range resp.Hits.Hits {
 		v := h.Source.Vrvirksomhed
@@ -109,62 +110,21 @@ func parseEjerHits(raw []byte, opts EjerOpts) ([]EjerHit, error) {
 				continue
 			}
 			for _, org := range rel.Organisationer {
-				funktion, ejerandel, endedAt := orgAttrsTimed(org.MedlemsData)
-				role := ownerRole(org.Hovedtype, funktion)
-				active := endedAt == ""
-				if opts.ActiveOnly && !active {
-					continue
+				for _, rp := range rolePeriods(org.MedlemsData, today) {
+					if opts.ActiveOnly && !rp.Active {
+						continue
+					}
+					out = append(out, EjerHit{
+						CVR:          strconv.Itoa(v.CVR),
+						Name:         v.Metadata.NyesteNavn.Navn,
+						Status:       v.Metadata.SammensatStatus,
+						Role:         ownerRole(org.Hovedtype, rp.funktion),
+						OwnershipPct: formatOwnership(rp.ejerandel),
+						RolePeriod:   rp.RolePeriod,
+					})
 				}
-				out = append(out, EjerHit{
-					CVR:          strconv.Itoa(v.CVR),
-					Name:         v.Metadata.NyesteNavn.Navn,
-					Status:       v.Metadata.SammensatStatus,
-					Role:         role,
-					OwnershipPct: formatOwnership(ejerandel),
-					EndedAt:      endedAt,
-					Active:       active,
-				})
 			}
 		}
 	}
 	return out, nil
-}
-
-// orgAttrsTimed returns the latest FUNKTION + EJERANDEL_PROCENT plus the
-// gyldigTil of the most representative attribute. If the relation carries an
-// ownership percentage, that period decides activity; otherwise FUNKTION does.
-func orgAttrsTimed(md []medlemsData) (funktion, ejerandel, endedAt string) {
-	var funktionEnd, ejerandelEnd string
-	hasEjerandel := false
-	for _, m := range md {
-		for _, a := range m.Attributter {
-			if len(a.Vaerdier) == 0 {
-				continue
-			}
-			last := a.Vaerdier[len(a.Vaerdier)-1]
-			switch a.Type {
-			case "FUNKTION":
-				funktion = last.Vaerdi
-				if last.Periode.GyldigTil != nil {
-					funktionEnd = *last.Periode.GyldigTil
-				} else {
-					funktionEnd = ""
-				}
-			case "EJERANDEL_PROCENT":
-				ejerandel = last.Vaerdi
-				hasEjerandel = true
-				if last.Periode.GyldigTil != nil {
-					ejerandelEnd = *last.Periode.GyldigTil
-				} else {
-					ejerandelEnd = ""
-				}
-			}
-		}
-	}
-	if hasEjerandel {
-		endedAt = ejerandelEnd
-	} else {
-		endedAt = funktionEnd
-	}
-	return
 }

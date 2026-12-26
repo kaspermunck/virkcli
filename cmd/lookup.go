@@ -118,15 +118,32 @@ func printCompany(c *virk.Company) {
 	}
 	fmt.Fprintf(w, "  P-units:   %d\n", c.PUnitCount)
 
-	if len(c.Owners) > 0 {
-		fmt.Fprintln(w, "\nDeltagere")
-		for _, o := range c.Owners {
-			line := fmt.Sprintf("  %s — %s", o.Name, o.Role)
-			if o.OwnershipPct != "" {
-				line += fmt.Sprintf(" (%s%%)", o.OwnershipPct)
-			}
-			fmt.Fprintln(w, line)
+	var current, former, undated []virk.Owner
+	for _, o := range c.Owners {
+		switch {
+		case o.Undated:
+			undated = append(undated, o)
+		case o.Active:
+			current = append(current, o)
+		default:
+			former = append(former, o)
 		}
 	}
+	printOwners("Current deltagere", current)
+	printOwners("Former deltagere", former)
+	printOwners("Deltagere without dates (may be former)", undated)
 }
 
+func printOwners(heading string, owners []virk.Owner) {
+	if len(owners) == 0 {
+		return
+	}
+	fmt.Fprintf(os.Stdout, "\n%s\n", heading)
+	for _, o := range owners {
+		line := fmt.Sprintf("  %s — %s", o.Name, o.Role)
+		if o.OwnershipPct != "" {
+			line += fmt.Sprintf(" (%s%%)", o.OwnershipPct)
+		}
+		fmt.Fprintf(os.Stdout, "%s, %s\n", line, periodText(o.RolePeriod))
+	}
+}

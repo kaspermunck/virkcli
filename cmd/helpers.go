@@ -93,16 +93,40 @@ func formatInt(n int64) string {
 	return string(result)
 }
 
-func dkkCell(v *int64) string {
+func amountCell(v *int64) string {
 	if v == nil {
 		return "—"
 	}
 	return formatInt(*v)
 }
 
-func printField(label string, v *int64) {
+// currencyCell names the currency of a row's figures, or nothing if it has none.
+func currencyCell(f *virk.Financials) string {
+	if f.Currency == "" && !f.PDFOnly && !f.Unreadable {
+		return "?"
+	}
+	return f.Currency
+}
+
+func printField(label string, v *int64, currency string) {
 	if v == nil {
 		return
 	}
-	fmt.Fprintf(os.Stdout, "  %-18s %s DKK\n", label+":", formatInt(*v))
+	if currency == "" {
+		currency = "(currency not stated)"
+	}
+	fmt.Fprintf(os.Stdout, "  %-18s %s %s\n", label+":", formatInt(*v), currency)
+}
+
+// periodText renders when a role was held.
+func periodText(p virk.RolePeriod) string {
+	switch {
+	case p.Undated:
+		return "no dates registered"
+	case p.StartedAt == "":
+		return "until " + p.EndedAt
+	case p.EndedAt == "":
+		return "since " + p.StartedAt
+	}
+	return p.StartedAt + " to " + p.EndedAt
 }
