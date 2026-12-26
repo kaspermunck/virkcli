@@ -7,28 +7,49 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const financialsBase = "http://distribution.virk.dk/offentliggoerelser/_search"
 
-// Financials holds the key figures extracted from a VIRK annual report (XBRL/iXBRL).
-// For PDF-only filings, PDFOnly is true, the numeric fields are nil, and PDFs lists
-// every PDF annual-report filing available for this CVR (newest first).
+// Financials holds the key figures extracted from the XBRL instance of a VIRK annual report.
+//
+// Two kinds of filing carry no figures. PDFOnly means only a PDF was filed; PDFs then lists
+// every PDF annual-report filing for this CVR (newest first). Unreadable means the report has
+// structured data, but none of the key figures could be read from it. In both cases Warning
+// says so in plain text and DocumentURL points to the report itself, so that a caller never
+// mistakes an older year for the newest one.
 type Financials struct {
-	CVR           string       `json:"cvr"`
-	FiscalYearEnd string       `json:"fiscalYearEnd,omitempty"`
-	PDFOnly       bool         `json:"pdfOnly,omitempty"`
-	Revenue       *int64       `json:"revenue,omitempty"`
-	GrossProfit   *int64       `json:"grossProfit,omitempty"`
-	Profit        *int64       `json:"profit,omitempty"`
-	Equity        *int64       `json:"equity,omitempty"`
-	Assets        *int64       `json:"assets,omitempty"`
-	PDFs          []PDFFiling  `json:"pdfs,omitempty"`
+	CVR           string      `json:"cvr"`
+	FiscalYearEnd string      `json:"fiscalYearEnd,omitempty"`
+	PDFOnly       bool        `json:"pdfOnly,omitempty"`
+	Unreadable    bool        `json:"unreadable,omitempty"`
+	Warning       string      `json:"warning,omitempty"`
+	DocumentURL   string      `json:"documentUrl,omitempty"`
+	Currency      string      `json:"currency,omitempty"`
+	Revenue       *int64      `json:"revenue,omitempty"`
+	GrossProfit   *int64      `json:"grossProfit,omitempty"`
+	Profit        *int64      `json:"profit,omitempty"`
+	Equity        *int64      `json:"equity,omitempty"`
+	Assets        *int64      `json:"assets,omitempty"`
+	PDFs          []PDFFiling `json:"pdfs,omitempty"`
 }
 
-// PDFFiling is the locator for a single PDF-format AARSRAPPORT.
+// figureCount returns how many of the key figures were found.
+func (f *Financials) figureCount() int {
+	n := 0
+	for _, v := range []*int64{f.Revenue, f.GrossProfit, f.Profit, f.Equity, f.Assets} {
+		if v != nil {
+			n++
+		}
+	}
+	return n
+}
+
+// PDFFiling is the locator for the readable document (normally a PDF) of one AARSRAPPORT.
 type PDFFiling struct {
 	FiscalYearEnd string `json:"fiscalYearEnd,omitempty"`
 	Published     string `json:"published,omitempty"`
@@ -38,15 +59,16 @@ type PDFFiling struct {
 // fsaFields maps field names to their XBRL tag local names (FSA namespace preferred, IFRS fallback).
 var fsaFields = map[string][]string{
 	"revenue":      {"Revenue"},
-	"gross_profit": {"GrossProfitLoss"},
+	"gross_profit": {"GrossProfitLoss", "GrossProfit"},
 	"profit":       {"ProfitLoss"},
 	"equity":       {"Equity"},
 	"assets":       {"Assets"},
 }
 
 const (
-	fsaNS    = "http://xbrl.dcca.dk/fsa"
-	ifrsNS   = "http://xbrl.ifrs.org/taxonomy/2014-03-05/ifrs-full"
+	fsaNS = "http://xbrl.dcca.dk/fsa"
+	// ifrsNS stands for every edition of the IFRS taxonomy; see canonicalNS.
+	ifrsNS   = "ifrs-full"
 	xbrliNS  = "http://www.xbrl.org/2003/instance"
 	xbrldiNS = "http://xbrl.org/2006/xbrldi"
 )
@@ -62,21 +84,53 @@ func (c *Client) FinancialsByYear(cvr string, year int) (*Financials, error) {
 }
 
 // FinancialsAll returns figures from every AARSRAPPORT filing, newest first.
-// PDF-only filings are included with PDFOnly=true and nil numeric fields.
+// Filings without figures are included with PDFOnly or Unreadable set and nil numeric fields.
+// If the newest filing is one of those, its Warning also names the latest year that has figures.
 func (c *Client) FinancialsAll(cvr string) ([]*Financials, error) {
 	filings, err := c.fetchAnnualReports(cvr)
 	if err != nil {
 		return nil, err
 	}
 	var out []*Financials
+	var firstErr error
+	failed := 0
 	for _, f := range filings {
-		fin, err := c.financialsFromFiling(cvr, f)
+		fin, _, err := c.financialsFromFiling(cvr, f)
 		if err != nil {
-			return nil, err
+			// One bad document must not hide the other years.
+			failed++
+			if firstErr == nil {
+				firstErr = err
+			}
+			fin = &Financials{
+				CVR:           cvr,
+				FiscalYearEnd: filingFiscalYearEnd(f),
+				Unreadable:    true,
+				Warning:       err.Error(),
+				DocumentURL:   documentURL(f),
+			}
 		}
 		out = append(out, fin)
 	}
+	if failed > 0 && failed == len(out) {
+		return nil, firstErr
+	}
+	noteLatestFigures(out)
 	return out, nil
+}
+
+// noteLatestFigures extends the newest filing's warning, when it has no figures, with
+// the year of the most recent figures in the list.
+func noteLatestFigures(list []*Financials) {
+	if len(list) == 0 || list[0].figureCount() > 0 {
+		return
+	}
+	for _, f := range list[1:] {
+		if f.figureCount() > 0 && f.FiscalYearEnd < list[0].FiscalYearEnd {
+			list[0].Warning += fmt.Sprintf("; the most recent figures are for the fiscal year ending %s", f.FiscalYearEnd)
+			return
+		}
+	}
 }
 
 func (c *Client) financialsForYear(cvr string, year int) (*Financials, error) {
@@ -88,7 +142,7 @@ func (c *Client) financialsForYear(cvr string, year int) (*Financials, error) {
 	if err != nil {
 		return nil, err
 	}
-	fin, err := c.financialsFromFiling(cvr, filing)
+	fin, _, err := c.financialsFromFiling(cvr, filing)
 	if err != nil {
 		return nil, err
 	}
@@ -127,13 +181,8 @@ func (c *Client) FinancialsRaw(cvr string, year int) (filingJSON, xbrlDoc []byte
 	if err != nil {
 		return nil, nil, err
 	}
-	if docURL := xbrlURL(filing); docURL != "" {
-		xbrlDoc, err = c.download(docURL)
-		if err != nil {
-			return filingJSON, nil, err
-		}
-	}
-	return filingJSON, xbrlDoc, nil
+	_, xbrlDoc, err = c.financialsFromFiling(cvr, filing)
+	return filingJSON, xbrlDoc, err
 }
 
 // FinancialsRawAll returns a JSON array of all AARSRAPPORT filing metadata for a CVR, newest first.
@@ -182,36 +231,70 @@ func filingFiscalYearEnd(filing map[string]any) string {
 	return end
 }
 
-func (c *Client) financialsFromFiling(cvr string, filing map[string]any) (*Financials, error) {
+// financialsFromFiling extracts the figures of one filing, and returns the XBRL document
+// they came from. It errors only if no document could be fetched and parsed.
+func (c *Client) financialsFromFiling(cvr string, filing map[string]any) (*Financials, []byte, error) {
 	fiscalYearEnd := filingFiscalYearEnd(filing)
-
-	docURL := xbrlURL(filing)
-	if docURL == "" {
-		return &Financials{
-			CVR:           cvr,
-			FiscalYearEnd: fiscalYearEnd,
-			PDFOnly:       true,
-		}, nil
+	label := "the annual report"
+	if fiscalYearEnd != "" {
+		label = "the annual report for the fiscal year ending " + fiscalYearEnd
 	}
 
-	content, err := c.download(docURL)
-	if err != nil {
-		return nil, err
+	var best *Financials
+	var bestDoc []byte
+	var firstErr error
+	for _, docURL := range xbrlURLs(filing) {
+		content, err := c.download(docURL)
+		var fin *Financials
+		if err == nil {
+			fin, err = parseXBRL(content, fiscalYearEnd)
+		}
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if best == nil || fin.figureCount() > best.figureCount() {
+			best, bestDoc = fin, content
+		}
+		// Profit, equity and assets are mandatory, so a document without them is
+		// incomplete and the next one may hold the actual statements.
+		if fin.Profit != nil && fin.Equity != nil && fin.Assets != nil {
+			break
+		}
 	}
 
-	fin, err := parseXBRL(content, fiscalYearEnd)
-	if err != nil {
-		return nil, err
+	if best == nil {
+		if firstErr != nil {
+			return nil, nil, fmt.Errorf("%s exists but could not be read: %w", label, firstErr)
+		}
+		best = &Financials{}
 	}
-	fin.CVR = cvr
-	fin.FiscalYearEnd = fiscalYearEnd
+	best.CVR = cvr
+	best.FiscalYearEnd = fiscalYearEnd
+	if best.figureCount() > 0 {
+		return best, bestDoc, nil
+	}
 
-	return fin, nil
+	best.DocumentURL = documentURL(filing)
+	if bestDoc == nil && firstErr == nil && !hasInlineXBRL(filing) {
+		best.PDFOnly = true
+		best.Warning = label + " exists only as a PDF, so its figures could not be extracted"
+		return best, nil, nil
+	}
+	best.Unreadable = true
+	best.Warning = label + " exists, but none of its key figures could be read"
+	if firstErr != nil {
+		best.Warning += fmt.Sprintf(" (%v)", firstErr)
+	}
+	return best, bestDoc, nil
 }
 
-// FinancialsPDFs returns every PDF AARSRAPPORT for a CVR, newest first.
+// FinancialsDocuments returns the readable document of every AARSRAPPORT for a CVR, newest
+// first: the PDF, or the XHTML report when no PDF was filed.
 // `year != 0` filters to the filing whose fiscal-year end falls in that calendar year.
-func (c *Client) FinancialsPDFs(cvr string, year int) ([]PDFFiling, error) {
+func (c *Client) FinancialsDocuments(cvr string, year int) ([]PDFFiling, error) {
 	filings, err := c.fetchAnnualReports(cvr)
 	if err != nil {
 		return nil, err
@@ -222,7 +305,7 @@ func (c *Client) FinancialsPDFs(cvr string, year int) ([]PDFFiling, error) {
 	}
 	var out []PDFFiling
 	for _, f := range filings {
-		url := pdfURL(f)
+		url := documentURL(f)
 		if url == "" {
 			continue
 		}
@@ -240,7 +323,8 @@ func (c *Client) FinancialsPDFs(cvr string, year int) ([]PDFFiling, error) {
 	return out, nil
 }
 
-// fetchAnnualReports returns every AARSRAPPORT filing for a CVR, sorted newest-first.
+// fetchAnnualReports returns every AARSRAPPORT filing for a CVR, sorted newest-first
+// by fiscal year, then by publication time.
 // size=100 is generous — no real Danish company has published more than that.
 func (c *Client) fetchAnnualReports(cvr string) ([]map[string]any, error) {
 	cvrInt, err := strconv.Atoi(cvr)
@@ -280,7 +364,22 @@ func (c *Client) fetchAnnualReports(cvr string) ([]map[string]any, error) {
 	for _, h := range result.Hits.Hits {
 		out = append(out, h.Source)
 	}
+	sortFilings(out)
 	return out, nil
+}
+
+// sortFilings orders filings by fiscal-year end, newest first, keeping the incoming
+// (publication) order within a year. Without this, a late correction of an old report
+// would pass for the newest one.
+func sortFilings(filings []map[string]any) {
+	key := func(f map[string]any) string {
+		if end := filingFiscalYearEnd(f); end != "" {
+			return end
+		}
+		published, _ := f["offentliggoerelsesTidspunkt"].(string)
+		return published
+	}
+	sort.SliceStable(filings, func(i, j int) bool { return key(filings[i]) > key(filings[j]) })
 }
 
 func (c *Client) download(url string) ([]byte, error) {
@@ -302,41 +401,77 @@ func (c *Client) download(url string) ([]byte, error) {
 	return io.ReadAll(resp.Body)
 }
 
-func xbrlURL(filing map[string]any) string {
-	docs, ok := filing["dokumenter"].([]any)
-	if !ok {
-		return ""
-	}
+type filingDoc struct {
+	kind, mime, url string
+}
+
+func filingDocs(filing map[string]any) []filingDoc {
+	docs, _ := filing["dokumenter"].([]any)
+	var out []filingDoc
 	for _, d := range docs {
 		doc, ok := d.(map[string]any)
 		if !ok {
 			continue
 		}
+		kind, _ := doc["dokumentType"].(string)
 		mime, _ := doc["dokumentMimeType"].(string)
-		if strings.Contains(mime, "xml") || strings.Contains(mime, "html") {
-			if url, ok := doc["dokumentUrl"].(string); ok && url != "" {
-				return url
+		url, _ := doc["dokumentUrl"].(string)
+		if url != "" {
+			out = append(out, filingDoc{kind, strings.ToLower(mime), url})
+		}
+	}
+	return out
+}
+
+func (d filingDoc) isHTML() bool { return strings.Contains(d.mime, "html") }
+func (d filingDoc) isXML() bool  { return strings.Contains(d.mime, "xml") && !d.isHTML() }
+func (d filingDoc) isPDF() bool  { return strings.Contains(d.mime, "pdf") }
+
+// xbrlURLs returns the XBRL instance documents of a filing in the order to try them.
+//
+// A filing often holds the report twice, in no fixed order: as XHTML with inline XBRL for
+// people, and as a plain XBRL instance with the same facts. Only the latter is parsed here.
+// Listed companies put their IFRS statements in a separate AARSRAPPORT_ESEF instance.
+// Other document types (such as a parent company's group accounts) are not this company's.
+func xbrlURLs(filing map[string]any) []string {
+	var out []string
+	for _, kind := range []string{"AARSRAPPORT", "AARSRAPPORT_ESEF"} {
+		for _, d := range filingDocs(filing) {
+			if d.kind == kind && d.isXML() {
+				out = append(out, d.url)
 			}
+		}
+	}
+	return out
+}
+
+func hasInlineXBRL(filing map[string]any) bool {
+	for _, d := range filingDocs(filing) {
+		if d.kind == "AARSRAPPORT" && d.isHTML() {
+			return true
+		}
+	}
+	return false
+}
+
+func pdfURL(filing map[string]any) string {
+	for _, d := range filingDocs(filing) {
+		if d.kind == "AARSRAPPORT" && d.isPDF() {
+			return d.url
 		}
 	}
 	return ""
 }
 
-func pdfURL(filing map[string]any) string {
-	docs, ok := filing["dokumenter"].([]any)
-	if !ok {
-		return ""
+// documentURL returns the report a person can read: the PDF, or else the XHTML version,
+// which newer filings have instead.
+func documentURL(filing map[string]any) string {
+	if url := pdfURL(filing); url != "" {
+		return url
 	}
-	for _, d := range docs {
-		doc, ok := d.(map[string]any)
-		if !ok {
-			continue
-		}
-		mime, _ := doc["dokumentMimeType"].(string)
-		if strings.Contains(mime, "pdf") {
-			if url, ok := doc["dokumentUrl"].(string); ok && url != "" {
-				return url
-			}
+	for _, d := range filingDocs(filing) {
+		if d.kind == "AARSRAPPORT" && d.isHTML() {
+			return d.url
 		}
 	}
 	return ""
@@ -347,6 +482,7 @@ func pdfURL(filing map[string]any) string {
 // Dimensioned contexts describe sub-breakdowns (e.g. equity per equity-component)
 // rather than the consolidated figure, so we skip them when extracting top-line numbers.
 type xbrlContext struct {
+	periodStart  string // empty for instants
 	periodEnd    string
 	hasDimension bool
 }
@@ -355,12 +491,13 @@ type xbrlFact struct {
 	namespace  string
 	localName  string
 	contextRef string
+	unitRef    string
 	nilFlag    bool
 	value      string
 }
 
 // parseXBRL extracts key financial figures from an XBRL instance document.
-// Works for both plain XBRL (<xbrli:xbrl>) and iXBRL/XHTML (both are valid XML).
+// Inline XBRL (XHTML) is not supported: its facts are ix:nonFraction elements.
 // fiscalYearEnd (YYYY-MM-DD) is used to pick the current-period context; pass ""
 // to accept any period (first match wins).
 func parseXBRL(content []byte, fiscalYearEnd string) (*Financials, error) {
@@ -368,6 +505,7 @@ func parseXBRL(content []byte, fiscalYearEnd string) (*Financials, error) {
 	dec.Strict = false
 
 	contexts := map[string]xbrlContext{}
+	units := map[string]string{}
 	var facts []xbrlFact
 
 	for {
@@ -395,7 +533,19 @@ func parseXBRL(content []byte, fiscalYearEnd string) (*Financials, error) {
 			continue
 		}
 
-		if start.Name.Space == fsaNS || start.Name.Space == ifrsNS {
+		if start.Name.Space == xbrliNS && start.Name.Local == "unit" {
+			var unit struct {
+				Measure string `xml:"measure"`
+			}
+			id := findAttr(start, "", "id")
+			if err := dec.DecodeElement(&unit, &start); err != nil {
+				return nil, fmt.Errorf("read unit %s: %w", id, err)
+			}
+			units[id] = strings.TrimSpace(unit.Measure)
+			continue
+		}
+
+		if ns := canonicalNS(start.Name.Space); ns == fsaNS || ns == ifrsNS {
 			ctxRef := findAttr(start, "", "contextRef")
 			nilAttr := findAttr(start, "http://www.w3.org/2001/XMLSchema-instance", "nil")
 			var text string
@@ -403,9 +553,10 @@ func parseXBRL(content []byte, fiscalYearEnd string) (*Financials, error) {
 				return nil, fmt.Errorf("read fact %s: %w", start.Name.Local, err)
 			}
 			facts = append(facts, xbrlFact{
-				namespace:  start.Name.Space,
+				namespace:  ns,
 				localName:  start.Name.Local,
 				contextRef: ctxRef,
+				unitRef:    findAttr(start, "", "unitRef"),
 				nilFlag:    nilAttr == "true",
 				value:      strings.TrimSpace(text),
 			})
@@ -413,11 +564,15 @@ func parseXBRL(content []byte, fiscalYearEnd string) (*Financials, error) {
 	}
 
 	values := map[string]*int64{}
+	currency := ""
 	for field, locals := range fsaFields {
 		for _, local := range locals {
 			for _, ns := range []string{fsaNS, ifrsNS} {
-				if v := pickValue(facts, contexts, ns, local, fiscalYearEnd); v != nil {
+				if v, unitRef := pickValue(facts, contexts, ns, local, fiscalYearEnd); v != nil {
 					values[field] = v
+					if code, ok := strings.CutPrefix(units[unitRef], "iso4217:"); ok {
+						currency = code
+					}
 					break
 				}
 			}
@@ -428,6 +583,7 @@ func parseXBRL(content []byte, fiscalYearEnd string) (*Financials, error) {
 	}
 
 	return &Financials{
+		Currency:    currency,
 		Revenue:     values["revenue"],
 		GrossProfit: values["gross_profit"],
 		Profit:      values["profit"],
@@ -436,7 +592,21 @@ func parseXBRL(content []byte, fiscalYearEnd string) (*Financials, error) {
 	}, nil
 }
 
-func pickValue(facts []xbrlFact, contexts map[string]xbrlContext, ns, local, fiscalYearEnd string) *int64 {
+// canonicalNS maps every edition of the IFRS taxonomy, whose namespace carries its release
+// date, to ifrsNS. Other namespaces are returned unchanged.
+func canonicalNS(ns string) string {
+	if strings.Contains(ns, "://xbrl.ifrs.org/taxonomy/") && strings.HasSuffix(ns, "/ifrs-full") {
+		return ifrsNS
+	}
+	return ns
+}
+
+// pickValue returns the fact for the fiscal year and its unit. When several periods end on
+// the same date, such as the full year and its last quarter, the longest wins.
+func pickValue(facts []xbrlFact, contexts map[string]xbrlContext, ns, local, fiscalYearEnd string) (*int64, string) {
+	var best *int64
+	var bestUnit string
+	bestDays := -1
 	for _, f := range facts {
 		if f.nilFlag || f.namespace != ns || f.localName != local {
 			continue
@@ -453,10 +623,29 @@ func pickValue(facts []xbrlFact, contexts map[string]xbrlContext, ns, local, fis
 		if err != nil {
 			continue
 		}
-		iv := int64(n)
-		return &iv
+		days := ctx.days()
+		if fiscalYearEnd == "" && best != nil {
+			continue
+		}
+		if days > bestDays {
+			iv := int64(n)
+			best, bestUnit, bestDays = &iv, f.unitRef, days
+		}
 	}
-	return nil
+	return best, bestUnit
+}
+
+// days returns the length of the context's period, or 0 for instants and unparsable dates.
+func (c xbrlContext) days() int {
+	start, err := time.Parse(time.DateOnly, c.periodStart)
+	if err != nil {
+		return 0
+	}
+	end, err := time.Parse(time.DateOnly, c.periodEnd)
+	if err != nil || end.Before(start) {
+		return 0
+	}
+	return int(end.Sub(start).Hours() / 24)
 }
 
 func readContext(dec *xml.Decoder) (xbrlContext, error) {
@@ -473,12 +662,16 @@ func readContext(dec *xml.Decoder) (xbrlContext, error) {
 			if t.Name.Space == xbrldiNS && (t.Name.Local == "explicitMember" || t.Name.Local == "typedMember") {
 				ctx.hasDimension = true
 			}
-			if t.Name.Space == xbrliNS && (t.Name.Local == "endDate" || t.Name.Local == "instant") {
+			if t.Name.Space == xbrliNS && (t.Name.Local == "startDate" || t.Name.Local == "endDate" || t.Name.Local == "instant") {
 				var text string
 				if err := dec.DecodeElement(&text, &t); err != nil {
 					return ctx, err
 				}
-				ctx.periodEnd = strings.TrimSpace(text)
+				if t.Name.Local == "startDate" {
+					ctx.periodStart = strings.TrimSpace(text)
+				} else {
+					ctx.periodEnd = strings.TrimSpace(text)
+				}
 				depth--
 			}
 		case xml.EndElement:

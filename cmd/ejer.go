@@ -76,25 +76,23 @@ func printEjerHits(hits []virk.EjerHit) {
 		fmt.Fprintln(os.Stdout, "No relations found.")
 		return
 	}
-	fmt.Fprintf(os.Stdout, "%-10s %-30s %-22s %-10s %s\n", "CVR", "Name", "Role", "Ownership", "Active")
+	fmt.Fprintf(os.Stdout, "%-10s %-30s %-22s %-10s %-6s %s\n", "CVR", "Name", "Role", "Ownership", "Active", "Period")
 	for _, h := range hits {
 		active := "yes"
 		if !h.Active {
 			active = "no"
-			if h.EndedAt != "" {
-				active = fmt.Sprintf("no (ended %s)", h.EndedAt)
-			}
 		}
 		ownership := h.OwnershipPct
 		if ownership != "" {
 			ownership += "%"
 		}
-		fmt.Fprintf(os.Stdout, "%-10s %-30s %-22s %-10s %s\n",
+		fmt.Fprintf(os.Stdout, "%-10s %-30s %-22s %-10s %-6s %s\n",
 			h.CVR,
 			trunc(h.Name, 30),
 			trunc(h.Role, 22),
 			ownership,
 			active,
+			periodText(h.RolePeriod),
 		)
 	}
 }

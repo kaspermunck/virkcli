@@ -6,14 +6,16 @@ CLI for the official Danish [VIRK](https://datacvr.virk.dk) / CVR registry — E
 
 | Subcommand | What it does |
 |---|---|
-| `virkcli lookup <cvr>` | Company detail: name, status, founded, address, industry, contacts, owners, board, auditors |
+| `virkcli lookup <cvr>` | Company detail: name, status, founded, address, industry, contacts, and current and former owners, board and auditors with dates |
 | `virkcli search <query>` | Search companies by name (active only by default) |
 | `virkcli financials <cvr>` | Annual report figures (revenue, profit, equity, assets) extracted from XBRL filings |
 | `virkcli person <name>` | Search persons by name; look up roles by `enhedsNummer` |
 | `virkcli punit <p-number>` | Production unit lookup; list P-units for a CVR |
 | `virkcli ejer <cvr>` | Reverse ownership: companies in which this CVR is registered as deltager (owner, stifter, board member, auditor) |
 
-Financial data is extracted from XBRL filings. PDF-only annual reports (common for banks, IFRS reporters, older filings) are listed but figures are not extracted — they appear as rows with a `*` marker and empty value columns. For PDF-only companies, the default `financials <cvr>` output now lists every PDF filing's download URL; use `--url` to print only the latest URL (or combine with `--year`) and `--open` to launch it in the browser.
+Financial data is extracted from XBRL filings. PDF-only annual reports (common for banks, IFRS reporters, older filings) are listed but figures are not extracted — they appear as rows with a `*` marker and empty value columns. For PDF-only companies, the default `financials <cvr>` output now lists every PDF filing's download URL; use `--url` to print only the latest URL (or combine with `--year`) and `--open` to launch it in the browser. Newer filings often hold an XHTML report instead of a PDF; `--url` and `--open` then point to that.
+
+If a report exists but its figures could not be read, `financials` says so, names the fiscal year and links to the report. With `--all` the row is marked `!`, and if the newest report has no figures, a warning names the latest year that does. In JSON, look for `unreadable`, `pdfOnly` and `warning`. Amounts are in the currency the report states (`currency`), which is not always DKK.
 
 ## Install
 
@@ -100,6 +102,7 @@ Every subcommand supports three output modes:
 
 ## Notes
 
+- The register keeps every role ever held. `lookup`, `person --id` and `ejer` show each one with its dates and whether it is current; a changed role or ownership share gives a new row. In JSON these are `startedAt`, `endedAt` and `active`. `undated: true` means the register gives no dates, so `active` is only an assumption.
 - VIRK redacts the Revenue field for consolidated group accounts (koncernregnskaber) for many large A/S filings. When Revenue is missing but other fields populated, that's an upstream data quirk, not a `virkcli` bug.
 - Person names in Denmark are not unique. When `virkcli person <name>` returns multiple matches, always confirm the `enhedsNummer` before treating it as authoritative — CVRs are unique, names aren't.
 

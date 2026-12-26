@@ -65,7 +65,11 @@ Prints company card: name, form, status, founding date, aliases (binavne),
 address, municipality, industry code + text, employee range, contact info, P-unit
 count, and the full deltager (participant) list with humanised roles: Reel ejer
 (with ownership %), Stifter, Revisor, Ledelse, Formand, Direktør, Adm. dir.,
-Bestyrelsesmedlem. Historical roles are included (previous directors show up too).
+Bestyrelsesmedlem. The list is split into **Current** and **Former** deltagere, each
+with dates ("since 2020-06-01", "2015-01-01 to 2020-05-31"). A changed role or ownership
+share gives a new row. Never present a former owner, auditor or director as current.
+"no dates registered" means it is unknown whether the role is still held; say so. In
+JSON: `active`, `startedAt`, `endedAt`, `undated`.
 
 ### `financials` — annual-report figures from XBRL
 
@@ -76,16 +80,22 @@ virkcli financials <cvr> --all        # full filing history (XBRL + PDF-only)
 virkcli financials <cvr> --json
 virkcli financials <cvr> --raw        # JSON metadata of filings found
 virkcli financials <cvr> --raw-xbrl   # dump raw XBRL document
-virkcli financials <cvr> --url        # print latest PDF annual report URL (combine with --year)
-virkcli financials <cvr> --open       # open latest PDF annual report in default browser
+virkcli financials <cvr> --url        # print latest annual report URL, PDF or XHTML (combine with --year)
+virkcli financials <cvr> --open       # open latest annual report in default browser
 ```
 
-Fields extracted: fiscalYearEnd, revenue, grossProfit, profit, equity, assets.
-All amounts are DKK. Figures are extracted from XBRL filings only. **PDF-only
+Fields extracted: fiscalYearEnd, currency, revenue, grossProfit, profit, equity, assets.
+Amounts are in the stated currency, usually DKK but sometimes EUR or USD. Figures are extracted from XBRL filings only. **PDF-only
 filings** (common for banks, IFRS reporters, and older filings) cannot be
 extracted, but their URLs *are* surfaced: the default print for a PDF-only
 company lists every PDF filing with its fiscal-year end and download URL, and
-`--json` includes a `pdfs[]` array. `--all` marks PDF-only years with `*`.
+`--json` includes a `pdfs[]` array. `--all` marks PDF-only years with `*`, and years
+whose figures could not be read with `!` (`unreadable` in JSON).
+
+**If the output has a warning, pass it on.** It means the newest report exists but its
+figures are missing. Never present the year before as the latest without saying so, and
+give the link to the report.
+
 Values are filtered to the non-dimensioned context matching the filing's
 fiscal-year end, so equity/assets do not double-count per-component breakdowns.
 
@@ -98,8 +108,8 @@ virkcli person --id <enhedsNummer> [--active] [--json] [--raw]
 
 Name search returns hits with `enhedsNummer`, relation count, and name. `--id`
 fetches full detail: name, `enhedsNummer`, address (or "hidden" for privacy-
-protected records), and every company relation with CVR, role, and whether the
-role is currently active. `--active` (only with `--id`) filters to roles whose
+protected records), and every company relation with CVR, role, whether the
+role is current, and its dates. `--active` (only with `--id`) filters to roles whose
 `periode.gyldigTil` is unset, i.e. currently held.
 
 Use this to build out someone's business footprint across every company they
@@ -117,7 +127,7 @@ board member, or auditor. The CVR system records each relation on the *owned*
 company's record, so a holding company's portfolio (or an audit firm's client
 list) is otherwise invisible. Use this any time the user asks "what does this
 company own" or "what boards / clients is this firm on". Output columns: CVR,
-name, role, ownership %, active. `--active-only` filters out ended relations.
+name, role, ownership %, active, period. `--active-only` filters out ended relations.
 
 ### `punit` — production units (P-enheder)
 
@@ -185,7 +195,7 @@ or you need to pipe into another tool.
   question.
 - For lists (search hits, `financials --all`, P-unit lists): render the key
   columns as a markdown table in your reply; note the row count.
-- For financials: always state the currency (DKK) and the fiscal-year end.
+- For financials: always state the currency and the fiscal-year end.
 - Cite the data source as Erhvervsstyrelsen / VIRK (data.virk.dk).
 
 ## Error recovery
@@ -201,9 +211,9 @@ the user gave a name instead and route to `search` / `person`.
 first to confirm.
 
 **`financials --all` shows all dashes for some years** — those years are
-PDF-only filings (marked with `*`). Figures cannot be extracted from PDFs.
+PDF-only filings (marked with `*`) or could not be read (marked with `!`). Figures cannot be extracted from PDFs.
 This is common for banks, IFRS reporters, and older filings. Note this to the
-user and mention which years do have XBRL data. Offer the PDF URL via
+user and mention which years do have XBRL data. Offer the report URL via
 `virkcli financials <cvr> --url` (most recent) or `--url --year <YYYY>` for a
 specific year, or `--open` to launch it in the browser.
 
@@ -230,9 +240,9 @@ virkcli lookup 24256790
 
 # Step 3: Financials
 virkcli financials 24256790 --all
-# → table of every XBRL year with revenue / profit / equity / assets in DKK
+# → table of every XBRL year with revenue / profit / equity / assets
 ```
 
 Respond with: the current board (filtered to `Bestyrelsesmedlem` + `Formand`
-rows from the `lookup` output), and a compact financial-history table pulling
+rows under "Current deltagere" in the `lookup` output), and a compact financial-history table pulling
 the most recent year to the top. Cite VIRK as the source.

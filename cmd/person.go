@@ -127,11 +127,11 @@ func printPerson(p *virk.Person) {
 	fmt.Fprintln(w, "\nRelations")
 	for _, r := range p.Relations {
 		line := fmt.Sprintf("  %s — %s (CVR %s)", r.Company, r.Role, r.CVR)
-		if !r.Active && r.EndedAt != "" {
-			line += fmt.Sprintf(" — ended %s", r.EndedAt)
-		} else if !r.Active {
-			line += " — ended"
+		status := "current"
+		if !r.Active {
+			status = "former"
 		}
+		line += fmt.Sprintf(" — %s, %s", status, periodText(r.RolePeriod))
 		fmt.Fprintln(w, line)
 	}
 }

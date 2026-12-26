@@ -25,14 +25,13 @@ type Person struct {
 	Relations    []PersonRelation `json:"relations,omitempty"`
 }
 
-// PersonRelation is a role held at a specific company by a person.
+// PersonRelation is a role held at a specific company by a person in one period.
 type PersonRelation struct {
 	CVR      string `json:"cvr,omitempty"`
 	Company  string `json:"company"`
 	Type     string `json:"type,omitempty"` // hovedtype (REGISTER, LEDELSESORGAN, ...)
 	Role     string `json:"role,omitempty"` // humanised (Direktør, Bestyrelsesmedlem, ...)
-	EndedAt  string `json:"endedAt,omitempty"`
-	Active   bool   `json:"active"`
+	RolePeriod
 }
 
 // SearchPersons runs a fuzzy name match against the deltager index.
@@ -164,41 +163,23 @@ func parsePersonDetail(raw []byte, activeOnly bool) (*Person, error) {
 			}
 		}
 	}
+	today := today()
 	for _, rel := range p.VirksomhedSummariskRelation {
 		companyName := latestName(rel.Virksomhed.Navne)
 		for _, org := range rel.Organisationer {
-			funktion, endedAt := funktionAndEnd(org.MedlemsData)
-			active := endedAt == ""
-			if activeOnly && !active {
-				continue
+			for _, rp := range rolePeriods(org.MedlemsData, today) {
+				if activeOnly && !rp.Active {
+					continue
+				}
+				person.Relations = append(person.Relations, PersonRelation{
+					CVR:        strconv.Itoa(rel.Virksomhed.CVRNummer),
+					Company:    companyName,
+					Type:       org.Hovedtype,
+					Role:       ownerRole(org.Hovedtype, rp.funktion),
+					RolePeriod: rp.RolePeriod,
+				})
 			}
-			role := ownerRole(org.Hovedtype, funktion)
-			person.Relations = append(person.Relations, PersonRelation{
-				CVR:     strconv.Itoa(rel.Virksomhed.CVRNummer),
-				Company: companyName,
-				Type:    org.Hovedtype,
-				Role:    role,
-				EndedAt: endedAt,
-				Active:  active,
-			})
 		}
 	}
 	return person, nil
-}
-
-// funktionAndEnd reads the latest FUNKTION value and its gyldigTil date (if any).
-func funktionAndEnd(md []medlemsData) (funktion, endedAt string) {
-	for _, m := range md {
-		for _, a := range m.Attributter {
-			if a.Type != "FUNKTION" || len(a.Vaerdier) == 0 {
-				continue
-			}
-			last := a.Vaerdier[len(a.Vaerdier)-1]
-			funktion = last.Vaerdi
-			if last.Periode.GyldigTil != nil {
-				endedAt = *last.Periode.GyldigTil
-			}
-		}
-	}
-	return
 }
