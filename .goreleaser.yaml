@@ -39,6 +39,8 @@ checksum:
   name_template: checksums.txt
 
 release:
+  # Lets a failed release be run again.
+  replace_existing_artifacts: true
   github:
     owner: kaspermunck
     name: virkcli
@@ -49,8 +51,9 @@ brews:
       owner: kaspermunck
       name: homebrew-tap
       branch: main
-      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
     directory: Formula
+    # The release workflow pushes the formula, with retries.
+    skip_upload: true
     homepage: https://github.com/kaspermunck/virkcli
     description: "CLI for querying Danish company data via the official VIRK / CVR API"
     license: MIT
