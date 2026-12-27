@@ -63,8 +63,9 @@ virkcli lookup <cvr> [--json] [--raw]
 
 Prints company card: name, form, status, founding date, aliases (binavne),
 address, municipality, industry code + text, employee range, contact info, P-unit
-count, and the full deltager (participant) list with humanised roles: Reel ejer
-(with ownership %), Stifter, Revisor, Ledelse, Formand, Direktør, Adm. dir.,
+count, and the full deltager (participant) list with humanised roles: Legal ejer
+(registered shareholder, person or company, with ownership %), Reel ejer (beneficial
+owner, always a person; never infer one from a Legal ejer row), Stifter, Revisor, Ledelse, Formand, Direktør, Adm. dir.,
 Bestyrelsesmedlem. The list is split into **Current** and **Former** deltagere, each
 with dates ("since 2020-06-01", "2015-01-01 to 2020-05-31"). A changed role or ownership
 share gives a new row. Never present a former owner, auditor or director as current.

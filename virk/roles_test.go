@@ -40,15 +40,15 @@ func TestBuildOwnersFormerAndCurrentAuditor(t *testing.T) {
 }
 
 func TestBuildOwnersChangedShare(t *testing.T) {
-	got := ownersFrom(t, `[{"deltager": {"navne": [{"navn": "Test Testesen"}]}, "organisationer": [{"hovedtype": "REGISTER", "medlemsData": [{"attributter": [
+	got := ownersFrom(t, `[{"deltager": {"navne": [{"navn": "Test Testesen"}]}, "organisationer": [{"hovedtype": "REGISTER", "organisationsNavn": [{"navn": "EJERREGISTER"}], "medlemsData": [{"attributter": [
 		{"type": "EJERANDEL_PROCENT", "vaerdier": [
 			{"vaerdi": "0.5", "periode": {"gyldigFra": "2020-01-01", "gyldigTil": null}},
 			{"vaerdi": "1", "periode": {"gyldigFra": "2018-01-01", "gyldigTil": "2019-12-31"}}]},
-		{"type": "FUNKTION", "vaerdier": [{"vaerdi": "Reel ejer", "periode": {"gyldigFra": "2018-01-01", "gyldigTil": null}}]}
+		{"type": "FUNKTION", "vaerdier": [{"vaerdi": "EJERREGISTER", "periode": {"gyldigFra": "2018-01-01", "gyldigTil": null}}]}
 	]}]}]}]`)
 	checkOwners(t, got, []Owner{
-		{Name: "Test Testesen", Role: "Reel ejer", OwnershipPct: "100", RolePeriod: RolePeriod{StartedAt: "2018-01-01", EndedAt: "2019-12-31"}},
-		{Name: "Test Testesen", Role: "Reel ejer", OwnershipPct: "50", RolePeriod: RolePeriod{StartedAt: "2020-01-01", Active: true}},
+		{Name: "Test Testesen", Role: "Legal ejer", OwnershipPct: "100", RolePeriod: RolePeriod{StartedAt: "2018-01-01", EndedAt: "2019-12-31"}},
+		{Name: "Test Testesen", Role: "Legal ejer", OwnershipPct: "50", RolePeriod: RolePeriod{StartedAt: "2020-01-01", Active: true}},
 	})
 }
 
@@ -98,5 +98,19 @@ func TestMergeValues(t *testing.T) {
 	}
 	if got[1].from() != "2019-01-01" || got[1].to() != "" {
 		t.Errorf("second period = %s to %s", got[1].from(), got[1].to())
+	}
+}
+
+func TestOwnerRegisterRole(t *testing.T) {
+	tests := []struct{ register, want string }{
+		{"EJERREGISTER", "Legal ejer"},
+		{"Reelle ejere", "Reel ejer"},
+		{"", "Ejer"},
+	}
+	for _, tt := range tests {
+		org := deltagerOrganisation{Hovedtype: "REGISTER", OrganisationsNavn: []periodedString{{Navn: tt.register}}}
+		if got := org.role(""); got != tt.want {
+			t.Errorf("role for %q = %q, want %q", tt.register, got, tt.want)
+		}
 	}
 }
