@@ -188,9 +188,9 @@ type virksomhedMetadata struct {
 	NyesteAarsbeskaeftigelse  *struct {
 		IntervalKodeAntalAnsatte string `json:"intervalKodeAntalAnsatte"`
 	} `json:"nyesteAarsbeskaeftigelse"`
-	AntalPenheder  int    `json:"antalPenheder"`
+	AntalPenheder   int    `json:"antalPenheder"`
 	SammensatStatus string `json:"sammensatStatus"`
-	StiftelsesDato string `json:"stiftelsesDato"`
+	StiftelsesDato  string `json:"stiftelsesDato"`
 }
 
 type attributVaerdi struct {
@@ -211,8 +211,9 @@ type medlemsData struct {
 }
 
 type deltagerOrganisation struct {
-	Hovedtype   string        `json:"hovedtype"`
-	MedlemsData []medlemsData `json:"medlemsData"`
+	Hovedtype         string           `json:"hovedtype"`
+	OrganisationsNavn []periodedString `json:"organisationsNavn"`
+	MedlemsData       []medlemsData    `json:"medlemsData"`
 }
 
 type deltager struct {
@@ -352,7 +353,7 @@ func buildOwners(relations []deltagerRelation, today string) []Owner {
 			for _, rp := range rolePeriods(org.MedlemsData, today) {
 				owners = append(owners, Owner{
 					Name:         name,
-					Role:         ownerRole(org.Hovedtype, rp.funktion),
+					Role:         org.role(rp.funktion),
 					OwnershipPct: formatOwnership(rp.ejerandel),
 					RolePeriod:   rp.RolePeriod,
 				})
@@ -374,6 +375,21 @@ func latestName(navne []periodedString) string {
 	return ""
 }
 
+// role names the relation. REGISTER covers two different lists: the register of legal owners
+// (EJERREGISTER), which may hold companies, and beneficial owners, who are always people.
+func (o deltagerOrganisation) role(funktion string) string {
+	if o.Hovedtype == "REGISTER" {
+		name := strings.ToLower(latestName(o.OrganisationsNavn))
+		switch {
+		case name == "ejerregister":
+			return "Legal ejer"
+		case strings.Contains(name, "reel"):
+			return "Reel ejer"
+		}
+	}
+	return ownerRole(o.Hovedtype, funktion)
+}
+
 // ownerRole maps VIRK's hovedtype + funktion codes to a human-readable role.
 // hovedtype categorises the relation; funktion refines it for management/board members.
 func ownerRole(hovedtype, funktion string) string {
@@ -382,7 +398,7 @@ func ownerRole(hovedtype, funktion string) string {
 	}
 	switch hovedtype {
 	case "REGISTER":
-		return "Reel ejer"
+		return "Ejer"
 	case "STIFTERE":
 		return "Stifter"
 	case "REVISION":

@@ -175,7 +175,7 @@ func parsePersonDetail(raw []byte, activeOnly bool) (*Person, error) {
 					CVR:        strconv.Itoa(rel.Virksomhed.CVRNummer),
 					Company:    companyName,
 					Type:       org.Hovedtype,
-					Role:       ownerRole(org.Hovedtype, rp.funktion),
+					Role:       org.role(rp.funktion),
 					RolePeriod: rp.RolePeriod,
 				})
 			}

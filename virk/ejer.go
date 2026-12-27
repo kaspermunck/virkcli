@@ -9,7 +9,7 @@ import (
 // EjerHit is one company in which the queried CVR appears as a deltager
 // (owner, stifter, board member, auditor, ...). A single relation may
 // produce multiple hits when the deltager holds several distinct roles
-// (e.g. Stifter + Reel ejer) in the same target company, or when a role or
+// (e.g. Stifter + Legal ejer) in the same target company, or when a role or
 // ownership share changed over time.
 type EjerHit struct {
 	CVR          string `json:"cvr"`
@@ -28,7 +28,7 @@ type EjerOpts struct {
 }
 
 // Ejer returns every company in which the given CVR is registered as a deltager.
-// Roles include ownership (REGISTER / Reel ejer), founding (STIFTERE), management
+// Roles include ownership (REGISTER / Legal ejer or Reel ejer), founding (STIFTERE), management
 // (LEDELSESORGAN), and audit (REVISION). Combine with --active-only to filter to
 // relations that have not ended.
 func (c *Client) Ejer(opts EjerOpts) ([]EjerHit, error) {
@@ -118,7 +118,7 @@ func parseEjerHits(raw []byte, opts EjerOpts) ([]EjerHit, error) {
 						CVR:          strconv.Itoa(v.CVR),
 						Name:         v.Metadata.NyesteNavn.Navn,
 						Status:       v.Metadata.SammensatStatus,
-						Role:         ownerRole(org.Hovedtype, rp.funktion),
+						Role:         org.role(rp.funktion),
 						OwnershipPct: formatOwnership(rp.ejerandel),
 						RolePeriod:   rp.RolePeriod,
 					})

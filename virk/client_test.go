@@ -58,7 +58,7 @@ func TestOwnerRole(t *testing.T) {
 	tests := []struct {
 		hovedtype, funktion, want string
 	}{
-		{"REGISTER", "", "Reel ejer"},
+		{"REGISTER", "", "Ejer"},
 		{"STIFTERE", "", "Stifter"},
 		{"REVISION", "", "Revisor"},
 		{"LEDELSESORGAN", "", "Ledelse"},
